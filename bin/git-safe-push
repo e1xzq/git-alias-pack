@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# git-safe-push - push helper that blocks force pushes to protected branches.
+set -euo pipefail
+
+PROTECTED="${GIT_SAFE_PUSH_PROTECTED:-main master}"
+DRY_RUN=0
+FORCE=0
+REMOTE=""
+BRANCH=""
+
+usage() {
+    printf '%s\n' "usage: git safe-push [--dry-run] [--force] [remote] [branch]"
+    printf '%s\n' "  --dry-run  print the git command instead of running it"
+    printf '%s\n' "  --force    allow a force push when the branch is not protected"
+    printf '%s\n' "  --help     show this message"
+}
+
+for arg in "$@"; do
+    case "${arg}" in
+        --dry-run)
+            DRY_RUN=1
+            ;;
+        --force|-f)
+            FORCE=1
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            printf 'unknown flag: %s\n' "${arg}" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            if [ -z "${REMOTE}" ]; then
+                REMOTE="${arg}"
+            elif [ -z "${BRANCH}" ]; then
+                BRANCH="${arg}"
+            else
+                printf 'too many arguments\n' >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
+
+REMOTE="${REMOTE:-origin}"
+if [ -z "${BRANCH}" ]; then
+    BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+fi
+
+if [ -z "${BRANCH}" ] || [ "${BRANCH}" = "HEAD" ]; then
+    printf 'cannot resolve a branch to push\n' >&2
+    exit 1
+fi
+
+is_protected() {
+    local name="$1" item
+    for item in ${PROTECTED}; do
+        if [ "${name}" = "${item}" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ "${FORCE}" -eq 1 ] && is_protected "${BRANCH}"; then
+    printf 'refusing to force push protected branch: %s\n' "${BRANCH}" >&2
+    printf 'change GIT_SAFE_PUSH_PROTECTED if this branch is not meant to be guarded\n' >&2
+    exit 1
+fi
+
+CMD=(git push)
+if [ "${FORCE}" -eq 1 ]; then
+    CMD+=(--force-with-lease)
+fi
+CMD+=("${REMOTE}" "${BRANCH}")
+
+if [ "${DRY_RUN}" -eq 1 ]; then
+    printf 'would run: %s\n' "${CMD[*]}"
+    exit 0
+fi
+
+printf 'running: %s\n' "${CMD[*]}"
+"${CMD[@]}"
